@@ -1283,15 +1283,17 @@ def test_cli_start_refreshes_catalog_before_launching_daemon(tmp_path, auth_pres
             return None
 
     monkeypatch.setattr(cli, "_pid_running", lambda _pid: False)
-    monkeypatch.setattr(cli, "_healthy", lambda _port: True)
+    monkeypatch.setattr(cli, "_health", lambda _port: {"ok": True, "pid": _FakeProc.pid})
 
     def _fake_popen(_cmd, _log, _env):
+        assert _cmd[_cmd.index("--settings") + 1] == str(settings.resolve())
         assert catalog.exists()
         order.append("popen")
         return _FakeProc()
 
     monkeypatch.setattr(cli, "_popen_daemon", _fake_popen)
-    assert cli.start(settings, 8765) == 0
+    monkeypatch.chdir(tmp_path)
+    assert cli.start(settings.relative_to(tmp_path), 8765) == 0
     assert order == ["popen"]
     assert [m["slug"] for m in json.loads(catalog.read_text(encoding="utf-8"))["models"]] == ["gpt-start"]
 
@@ -1320,3 +1322,26 @@ def test_saved_dotted_route_and_utf8_bom(tmp_path):
     settings = ModelSettings(path)
     assert settings.by_slug_or_model("vendor-v4.1").display_name == "Versão 4.1"
     assert catalog_entry(settings.load()[0])["slug"] == "vendor-v4.1"
+
+
+def test_stale_pid_cannot_stop_another_process_or_claim_its_listener(tmp_path, monkeypatch):
+    path = tmp_path / "pid"
+    path.write_text("8123")
+    monkeypatch.setattr(cli, "PID_PATH", path)
+    monkeypatch.setattr(cli, "_pid_running", lambda pid: True)
+    monkeypatch.setattr(cli, "_health", lambda port: {"ok": True, "pid": 9123})
+    monkeypatch.setattr(cli, "_terminate_pid", lambda pid: pytest.fail("unverified PID"))
+    assert cli.start(tmp_path / "settings", 8765) == 1
+    assert cli.status(8765) == 1
+    assert cli.stop(8765) == 1
+
+
+def test_restore_never_truncates_a_broken_managed_block(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    original = cli.MANAGED_BEGIN + '\nmodel = "local"\n[profiles.work]\nmodel = "other"\n'
+    path.write_text(original)
+    monkeypatch.setattr(cli, "CODEX_CONFIG_PATH", path)
+    monkeypatch.setattr(cli, "CODEX_CONFIG_BACKUP_PATH", tmp_path / "backup")
+    with pytest.raises(SystemExit, match="end marker"):
+        cli.restore_codex_config()
+    assert path.read_text() == original

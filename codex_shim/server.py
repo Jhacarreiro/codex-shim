@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import OrderedDict
 import json
+import os
 import re
 import secrets
 import sys
@@ -294,6 +295,7 @@ class ShimServer:
         return web.json_response(
             {
                 "ok": True,
+                "pid": os.getpid(),
                 "models": count,
                 "chatgpt_passthrough": chatgpt_ok,
                 "cursor_passthrough": cursor_ok,
