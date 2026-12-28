@@ -24,6 +24,21 @@ The example uses a 1,048,576-token context limit for both models. It requests
 large completion. This is a local default, not a provider limit. Check your
 balance before resuming a long thread.
 
+## Existing Desktop installations using the built-in provider
+
+For a client that sends its ChatGPT bearer to a loopback `openai_base_url`,
+install `python -m pip install -e ".[desktop]"` for compressed requests.
+Set `CODEX_SHIM_REQUIRE_CODEX_AUTH=1` in the shim process environment to
+require the current file-backed Codex login for model POSTs. Restart the
+shim after changing the flag. Token rotation is picked up on each request.
+An absent or unreadable local login results in HTTP 401.
+
+Keep the built-in provider, point `model_catalog_json` at the generated
+catalog and `openai_base_url` at the loopback listener including `/v1`.
+Use `start` for this setup. The separate `enable` workflow below installs
+a custom provider with a placeholder bearer and cannot use this guard.
+Check the listener and credentials before redirecting an existing client.
+
 ## Quick setup
 
 1. Store your AllModels API key in the `ALLMODELS_API_KEY` environment variable

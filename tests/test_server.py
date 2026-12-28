@@ -3125,3 +3125,39 @@ def test_corrupt_local_summary_cannot_silently_disappear():
     entry = {"type": "compaction", "encrypted_content": SHIM_COMPACTION_CONTENT_PREFIX + "broken"}
     with pytest.raises(web.HTTPUnprocessableEntity):
         _sanitize_chatgpt_passthrough_body({"input": [entry]})
+
+
+async def test_desktop_auth_guard_follows_token_rotation(tmp_path, monkeypatch, auth_present):
+    monkeypatch.setenv("CODEX_SHIM_REQUIRE_CODEX_AUTH", "1")
+    settings = tmp_path / "models.json"
+    settings.write_text('{"models":[]}')
+    async with TestClient(TestServer(ShimServer(settings).app())) as client:
+        async def submit(token):
+            return await client.post("/v1/responses", headers={"Authorization": f"Bearer {token}"},
+                                     json={"model": "unconfigured"})
+
+        assert (await client.get("/health")).status == 200
+        assert (await submit("wrong")).status == 401
+        assert (await submit("stub")).status == 404
+        auth_present.write_text('{"tokens":{"access_token":"rotated"}}')
+        assert (await submit("stub")).status == 401
+        assert (await submit("rotated")).status == 404
+        auth_present.write_text("{}")
+        assert (await submit("rotated")).status == 401
+
+
+async def test_desktop_zstd_body_reaches_router(tmp_path, auth_missing):
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = pytest.importorskip("backports.zstd")
+    settings = tmp_path / "models.json"
+    settings.write_text('{"models":[]}')
+    async with TestClient(TestServer(ShimServer(settings).app())) as client:
+        response = await client.post(
+            "/v1/responses",
+            headers={"Content-Encoding": "zstd", "Content-Type": "application/json"},
+            data=zstd.compress(b'{"model":"unconfigured"}'),
+        )
+        assert response.status == 404
+        assert "unconfigured" in await response.text()

@@ -22,6 +22,7 @@ def _disable_cursor_passthrough_by_default(monkeypatch, request):
 
 @pytest.fixture(autouse=True)
 def _isolate_codex_models_cache_by_default(monkeypatch, tmp_path):
+    monkeypatch.delenv("CODEX_SHIM_REQUIRE_CODEX_AUTH", raising=False)
     monkeypatch.setattr("codex_shim.settings.DEFAULT_GENERATED_CATALOG", tmp_path / "missing-catalog.json")
     monkeypatch.setattr(
         "codex_shim.settings.DEFAULT_CODEX_MODELS_CACHE",
