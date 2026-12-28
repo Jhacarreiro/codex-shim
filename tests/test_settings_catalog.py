@@ -757,9 +757,6 @@ def test_invalid_wire_api_raises_value_error(tmp_path, row):
 
 
 def test_native_responses_and_env_placeholders_do_not_inherit_cursor_key(monkeypatch, tmp_path):
-    cursor_key_file = tmp_path / "cursor-api-key"
-    cursor_key_file.write_text("cursor-file-secret")
-    monkeypatch.setattr("codex_shim.settings.DEFAULT_CURSOR_API_KEY_FILE", cursor_key_file)
     monkeypatch.setenv("CURSOR_API_KEY", "cursor-env-secret")
     monkeypatch.delenv("MISSING_ROUTE_KEY", raising=False)
     settings = tmp_path / "settings.json"
@@ -810,7 +807,11 @@ def test_native_responses_and_env_placeholders_do_not_inherit_cursor_key(monkeyp
     assert models["resp-env-missing"].api_key == ""
     assert models["resp-placeholder-missing"].api_key == ""
     assert models["chat-placeholder-missing"].api_key == ""
-    assert models["cursor-chat"].api_key == "cursor-file-secret"
+    assert models["cursor-chat"].api_key == ""
+    rows = json.loads(settings.read_text())
+    rows["models"][-1]["api_key_env"] = "CURSOR_API_KEY"
+    settings.write_text(json.dumps(rows))
+    assert ModelSettings(settings).load()[-1].api_key == "cursor-env-secret"
 
 
 def test_reasoning_effort_snake_and_camel_case_and_catalog_metadata(tmp_path):

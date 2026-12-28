@@ -1256,7 +1256,7 @@ def _resolve_model_slug(models, requested: str | None, router_config=None) -> st
             raise SystemExit(
                 f"Model {requested!r} is configured for BYOK but has no API key. "
                 "Remove it from ~/.codex-shim/models.json to use Cursor subscription passthrough, "
-                "or set CURSOR_API_KEY / ~/.codex-shim/cursor-api-key."
+                "or configure api_key_env on the BYOK entry."
             )
         raise SystemExit(
             f"Model {requested!r} is configured but has no API key. "

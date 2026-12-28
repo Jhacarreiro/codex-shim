@@ -792,6 +792,17 @@ Known edge cases:
 
 ---
 
+## Local request privacy
+
+BYOK routes require explicit credentials. If you previously relied on automatic
+Cursor key discovery, set `api_key_env` to `CURSOR_API_KEY` only on the intended
+endpoint. Cursor subscription passthrough still uses its own login.
+
+The shim no longer saves request bodies in `.codex-shim/last_request.json`.
+Check for old copies before sharing logs or archiving a checkout.
+Switching providers can send conversation history, including readable summaries,
+to the newly selected provider. Start a fresh thread to keep contexts separate.
+
 ## Compaction
 
 Codex can compact long sessions through `POST /v1/responses/compact`.

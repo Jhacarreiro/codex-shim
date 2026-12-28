@@ -19,7 +19,6 @@ def isolated_env(monkeypatch, tmp_path):
     monkeypatch.setattr("codex_shim.settings.DEFAULT_CODEX_AUTH", tmp_path / "missing-auth.json")
     monkeypatch.setattr("codex_shim.server.DEFAULT_CODEX_AUTH", tmp_path / "missing-auth.json")
     monkeypatch.setattr("codex_shim.settings.DEFAULT_CODEX_MODELS_CACHE", tmp_path / "missing-models-cache.json")
-    monkeypatch.setattr("codex_shim.settings.DEFAULT_CURSOR_API_KEY_FILE", tmp_path / "missing-cursor-key")
     monkeypatch.delenv("CURSOR_API_KEY", raising=False)
 
 

@@ -63,7 +63,6 @@ from .translate import (
     _responses_usage_to_anthropic_usage,
 )
 
-DEBUG_DIR = Path(__file__).resolve().parents[1] / ".codex-shim"
 CODEX_CONFIG_PATH = Path.home() / ".codex" / "config.toml"
 PICKER_TOKEN_HEADER = "X-Codex-Shim-Picker-Token"
 
@@ -1045,12 +1044,13 @@ class ShimServer:
         max_tokens = body.get("max_output_tokens") or body.get("max_tokens") or route.max_output_tokens
         if max_tokens is not None:
             summary_body["max_output_tokens"] = max_tokens
-        _dump_debug_request(route.slug, url, summary_body)
 
         max_attempts = 2
         async with ClientSession(timeout=self.timeout) as session:
             for _attempt in range(max_attempts):
-                async with session.post(url, json=summary_body, headers=headers) as upstream:
+                async with session.post(url, json=summary_body, headers=headers, allow_redirects=False) as upstream:
+                    if 300 <= upstream.status < 400:
+                        raise web.HTTPBadGateway(text="Use the final Responses URL instead of a redirect.")
                     if upstream.status >= 400:
                         return None, None, await _error_response(upstream, slug=route.slug)
                     try:
@@ -1105,7 +1105,7 @@ class ShimServer:
             compaction_item = {
                 "id": f"cmp_{uuid.uuid4().hex[:24]}",
                 "type": "compaction",
-                "encrypted_content": encode_shim_compaction(summary, owner=owner),
+                "encrypted_content": encode_shim_compaction(summary, owner=route.slug),
             }
             self._record_response_owner(response_id, owner)
             now = int(time.time())
@@ -1177,9 +1177,10 @@ class ShimServer:
             "Accept",
             "text/event-stream" if forwarded.get("stream") else "application/json",
         )
-        _dump_debug_request(route.slug, url, forwarded)
         async with ClientSession(timeout=self.timeout) as session:
-            upstream = await session.post(url, json=forwarded, headers=headers)
+            upstream = await session.post(url, json=forwarded, headers=headers, allow_redirects=False)
+            if 300 <= upstream.status < 400:
+                raise web.HTTPBadGateway(text="Use the final Responses URL instead of a redirect.")
             if upstream.status >= 400:
                 return await _error_response(upstream, slug=route.slug)
             if forwarded.get("stream"):
@@ -1222,9 +1223,10 @@ class ShimServer:
             self._strip_cross_provider_previous_response_id(forwarded, owner)
             headers = _openai_headers(route)
             headers.setdefault("Accept", "application/json")
-            _dump_debug_request(route.slug, url, forwarded)
             async with ClientSession(timeout=self.timeout) as session:
-                async with session.post(url, json=forwarded, headers=headers) as upstream:
+                async with session.post(url, json=forwarded, headers=headers, allow_redirects=False) as upstream:
+                    if 300 <= upstream.status < 400:
+                        raise web.HTTPBadGateway(text="Use the final Responses URL instead of a redirect.")
                     if upstream.status < 400:
                         try:
                             payload = await upstream.json(content_type=None)
@@ -1251,7 +1253,7 @@ class ShimServer:
                         unsupported = not previously_supported and _is_compact_unsupported(upstream.status, text)
                         if route.native_compaction is True or not unsupported:
                             print(
-                                f"[err] upstream {route.slug} returned {upstream.status}: {text[:500]}",
+                                f"[err] upstream {route.slug} returned {upstream.status}",
                                 flush=True,
                             )
                             return web.Response(
@@ -1274,7 +1276,6 @@ class ShimServer:
     ) -> web.StreamResponse:
         url = _join_url(route.base_url, "/chat/completions")
         headers = _openai_headers(route)
-        _dump_debug_request(route.slug, url, body)
         async with ClientSession(timeout=self.timeout) as session:
             upstream = await session.post(url, json=body, headers=headers)
             if upstream.status >= 400:
@@ -1296,7 +1297,6 @@ class ShimServer:
     ) -> web.StreamResponse:
         url = _join_url(route.base_url, "/chat/completions")
         headers = _openai_headers(route)
-        _dump_debug_request(route.slug, url, body)
         async with ClientSession(timeout=self.timeout) as session:
             upstream = await session.post(url, json=body, headers=headers)
             if upstream.status >= 400:
@@ -2735,34 +2735,14 @@ class ClientDisconnected(Exception):
 
 
 def _log_incoming_request(endpoint: str, body: dict[str, Any]) -> None:
-    try:
-        tools = body.get("tools") or []
-        names = []
-        for t in tools[:80]:
-            if isinstance(t, dict):
-                name = t.get("name") or (t.get("function") or {}).get("name") or t.get("type")
-                if name:
-                    names.append(str(name))
-        input_items = body.get("input") or []
-        input_summary = []
-        if isinstance(input_items, list):
-            for item in input_items[-6:]:
-                if isinstance(item, dict):
-                    t = item.get("type") or item.get("role") or "?"
-                    extra = ""
-                    if t == "function_call":
-                        extra = f"({item.get('name', '?')})"
-                    elif t == "function_call_output":
-                        extra = f"(call_id={str(item.get('call_id', ''))[:24]})"
-                    input_summary.append(f"{t}{extra}")
-        print(
-            f"[req] {endpoint} model={body.get('model')!r} stream={body.get('stream')!r} "
-            f"tools={len(tools)} ({names[:8]}) "
-            f"input={len(input_items)} ({input_summary})",
-            flush=True,
-        )
-    except Exception as exc:
-        print(f"[req] failed to log: {exc}", flush=True)
+    items = body.get("input")
+    tools = body.get("tools")
+    print(
+        f"[req] {endpoint} model={body.get('model')!r} stream={body.get('stream') is True} "
+        f"tools={len(tools) if isinstance(tools, list) else 0} "
+        f"items={len(items) if isinstance(items, list) else 0}",
+        flush=True,
+    )
 
 
 async def _sse_lines(upstream) -> Any:
@@ -2866,7 +2846,7 @@ async def _error_response(upstream, *, slug: str | None = None) -> web.Response:
     text = await upstream.text()
     if slug:
         print(
-            f"[err] upstream {slug} returned {upstream.status}: {text[:500]}",
+            f"[err] upstream {slug} returned {upstream.status}",
             flush=True,
         )
     return web.Response(status=upstream.status, text=text, content_type=upstream.content_type or "text/plain")
@@ -2927,36 +2907,6 @@ def _normalize_roles(messages: list[dict]) -> list[dict]:
                 message["role"] = "system"
         result.append(message)
     return result
-
-
-def _dump_debug_request(slug: str, url: str, body: dict[str, Any]) -> None:
-    """Best-effort dump of the last forwarded request body for debugging.
-
-    Writes ``.codex-shim/last_request.json`` next to the rest of the runtime
-    state (catalog, pid, log). Failures are silently swallowed — this is a
-    debug aid, not a code path the request should depend on.
-    """
-    try:
-        dump_path = DEBUG_DIR / "last_request.json"
-        dump_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"slug": slug, "url": url, "body": body}
-        full = json.dumps(payload, indent=2, default=str)
-        if len(full) > 2_000_000:
-            messages = body.get("messages") or []
-            summary = {
-                "slug": slug,
-                "url": url,
-                "_truncated": True,
-                "_full_size": len(full),
-                "message_count": len(messages),
-                "tool_count": len(body.get("tools") or []),
-                "last_3_messages": messages[-3:],
-            }
-            dump_path.write_text(json.dumps(summary, indent=2, default=str))
-        else:
-            dump_path.write_text(full)
-    except OSError as exc:
-        print(f"[debug] dump failed: {exc}", flush=True)
 
 
 def _current_managed_model() -> str | None:

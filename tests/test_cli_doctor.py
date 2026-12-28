@@ -16,7 +16,6 @@ def doctor_safe_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "LOG_PATH", tmp_path / "shim.log")
     monkeypatch.setattr(cli, "CODEX_CONFIG_PATH", tmp_path / "codex-config.toml")
     monkeypatch.setattr(cli, "DEFAULT_CODEX_AUTH", tmp_path / "auth.json")
-    monkeypatch.setattr("codex_shim.settings.DEFAULT_CURSOR_API_KEY_FILE", tmp_path / "missing-cursor-api-key")
     monkeypatch.delenv("CURSOR_API_KEY", raising=False)
     monkeypatch.delenv("CURSOR_AGENT_BIN", raising=False)
     monkeypatch.delenv("CODEX_SHIM_DISABLE_CHATGPT", raising=False)

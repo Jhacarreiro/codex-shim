@@ -9,7 +9,6 @@ from typing import Any
 
 
 DEFAULT_SETTINGS = Path.home() / ".codex-shim" / "models.json"
-DEFAULT_CURSOR_API_KEY_FILE = Path.home() / ".codex-shim" / "cursor-api-key"
 DEFAULT_CODEX_AUTH = Path.home() / ".codex" / "auth.json"
 DEFAULT_CODEX_MODELS_CACHE = Path.home() / ".codex" / "models_cache.json"
 DEFAULT_HOST = "127.0.0.1"
@@ -312,16 +311,8 @@ class ModelSettings:
             }
             api_key_env = str(_field(row, "api_key_env", "apiKeyEnv", default="")).strip()
             api_key = str(_field(row, "api_key", "apiKey", default=""))
-            if api_key_env:
-                env_value = os.environ.get(api_key_env, "").strip()
-                api_key = env_value if env_value else _resolve_api_key(api_key, allow_cursor_fallback=False)
-            else:
-                allow_cursor_fallback = _allows_cursor_key_fallback(
-                    model,
-                    base_url,
-                    is_responses=is_responses,
-                )
-                api_key = _resolve_api_key(api_key, allow_cursor_fallback=allow_cursor_fallback)
+            env_value = os.environ.get(api_key_env, "").strip() if api_key_env else ""
+            api_key = env_value or _resolve_api_key(api_key)
             models.append(
                 ShimModel(
                     slug=slug,
@@ -417,24 +408,10 @@ def _field(row: dict[str, Any], *keys: str, default: Any = None) -> Any:
     return default
 
 
-def _allows_cursor_key_fallback(model: str, base_url: str, *, is_responses: bool) -> bool:
-    if is_responses:
-        return False
-    return "cursor" in base_url.lower() or "composer" in model.lower()
-
-
-def _resolve_api_key(value: str, *, allow_cursor_fallback: bool = False) -> str:
+def _resolve_api_key(value: str) -> str:
     raw = value.strip()
     if raw.startswith("${") and raw.endswith("}"):
         return os.environ.get(raw[2:-1].strip(), "").strip()
-    if not raw and allow_cursor_fallback:
-        if DEFAULT_CURSOR_API_KEY_FILE.exists():
-            try:
-                raw = DEFAULT_CURSOR_API_KEY_FILE.read_text().strip()
-            except OSError:
-                raw = ""
-        if not raw:
-            raw = os.environ.get("CURSOR_API_KEY", "").strip()
     return raw
 
 
