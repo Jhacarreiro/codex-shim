@@ -1294,3 +1294,29 @@ def test_cli_start_refreshes_catalog_before_launching_daemon(tmp_path, auth_pres
     assert cli.start(settings, 8765) == 0
     assert order == ["popen"]
     assert [m["slug"] for m in json.loads(catalog.read_text(encoding="utf-8"))["models"]] == ["gpt-start"]
+
+
+def test_router_uses_last_valid_catalog_when_cache_unreadable(tmp_path, monkeypatch, auth_present):
+    from codex_shim.settings import chatgpt_upstream_model, is_chatgpt_passthrough_slug
+
+    cache = tmp_path / "cache.json"
+    catalog = tmp_path / "custom_model_catalog.json"
+    monkeypatch.setattr("codex_shim.settings.DEFAULT_CODEX_MODELS_CACHE", cache)
+    monkeypatch.setattr("codex_shim.settings.DEFAULT_GENERATED_CATALOG", catalog)
+    cache.write_text(json.dumps({"models": [{"slug": "gpt-retained", "visibility": "list"}]}))
+    models = [_external_model("gpt-local", display_name="External", index=0)]
+    refresh_catalog_if_changed(models, catalog)
+    cache.write_text("{")
+    assert is_chatgpt_passthrough_slug("gpt-retained")
+    assert chatgpt_upstream_model("gpt-retained") == "gpt-retained"
+    assert not is_chatgpt_passthrough_slug("gpt-local")
+
+
+def test_saved_dotted_route_and_utf8_bom(tmp_path):
+    path = tmp_path / "models.json"
+    row = {"slug": "vendor-v4.1", "model": "vendor/v4.1", "provider": "responses",
+           "base_url": "https://example.invalid", "display_name": "Versão 4.1"}
+    path.write_text(json.dumps({"models": [row]}, ensure_ascii=False), encoding="utf-8-sig")
+    settings = ModelSettings(path)
+    assert settings.by_slug_or_model("vendor-v4.1").display_name == "Versão 4.1"
+    assert catalog_entry(settings.load()[0])["slug"] == "vendor-v4.1"

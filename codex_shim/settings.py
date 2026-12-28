@@ -11,6 +11,7 @@ from typing import Any
 DEFAULT_SETTINGS = Path.home() / ".codex-shim" / "models.json"
 DEFAULT_CODEX_AUTH = Path.home() / ".codex" / "auth.json"
 DEFAULT_CODEX_MODELS_CACHE = Path.home() / ".codex" / "models_cache.json"
+DEFAULT_GENERATED_CATALOG = Path(__file__).resolve().parents[1] / ".codex-shim" / "custom_model_catalog.json"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 PROVIDER_NAME = "codex_shim"
@@ -141,10 +142,49 @@ def load_cached_chatgpt_models(cache_path: Path | None = None) -> tuple[list[dic
     return [], "empty"
 
 
+def _is_byok_catalog_entry(entry: dict) -> bool:
+    base_instructions = str(entry.get("base_instructions") or "")
+    description = str(entry.get("description") or "")
+    return "local BYOK shim" in base_instructions or description.endswith("via local Codex shim.")
+
+
+def _load_existing_catalog_gpt_entries(
+    path: Path,
+    *,
+    exclude_slugs: set[str] | None = None,
+) -> list[dict]:
+    """Extract previously written listed GPT/Codex entries from an existing catalog."""
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    models = data.get("models")
+    if not isinstance(models, list):
+        return []
+    excluded = exclude_slugs or set()
+    return [
+        dict(model)
+        for model in models
+        if isinstance(model, dict)
+        and _is_listed_gpt_model(model)
+        and not _is_byok_catalog_entry(model)
+        and str(model.get("slug") or "").strip() not in excluded
+    ]
+
+
 def load_chatgpt_passthrough_catalog_models(cache_path: Path | None = None) -> list[dict[str, Any]]:
     entries, source = load_cached_chatgpt_models(cache_path)
     if source == "cache":
         return entries
+    if cache_path is None:
+        # Keep the runtime router in sync with catalog generation during a cache outage.
+        retained = _load_existing_catalog_gpt_entries(DEFAULT_GENERATED_CATALOG)
+        if retained:
+            return retained
     return [
         _minimal_chatgpt_passthrough_entry(
             slug,
@@ -231,7 +271,7 @@ class ModelSettings:
             if self.path == DEFAULT_SETTINGS:
                 return []
             raise FileNotFoundError(self.path)
-        data = json.loads(self.path.read_text())
+        data = json.loads(self.path.read_text(encoding="utf-8-sig"))
         rows = _model_rows(data)
         model_counts: dict[str, int] = {}
         for row in rows:
@@ -251,7 +291,11 @@ class ModelSettings:
             index = int(row.get("index", fallback_index))
             display_name = str(_field(row, "display_name", "displayName", default=model)).strip()
             slug_base = str(row.get("slug") or (display_name if model_counts.get(model, 0) > 1 else model))
-            slug = slugify(slug_base)
+            # A saved thread refers to the exact configured slug, including version dots.
+            if row.get("slug") and re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+", slug_base):
+                slug = slug_base
+            else:
+                slug = slugify(slug_base)
             if slug in used:
                 slug = f"{slug}-{index}"
             while slug in used:
