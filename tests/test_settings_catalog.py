@@ -1345,3 +1345,20 @@ def test_restore_never_truncates_a_broken_managed_block(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="end marker"):
         cli.restore_codex_config()
     assert path.read_text() == original
+
+
+def test_hidden_internal_model_is_routable_but_never_selected_by_default(tmp_path, monkeypatch, auth_present):
+    from codex_shim.settings import chatgpt_passthrough_display_names, is_chatgpt_passthrough_slug
+
+    cache = tmp_path / "models_cache.json"
+    monkeypatch.setattr("codex_shim.settings.DEFAULT_CODEX_MODELS_CACHE", cache)
+    cache.write_text(json.dumps({"models": [
+        {"slug": "codex-internal", "visibility": "hide"},
+        {"slug": "gpt-visible", "visibility": "list"},
+    ]}))
+    assert is_chatgpt_passthrough_slug("codex-internal")
+    assert list(chatgpt_passthrough_display_names()) == ["gpt-visible"]
+    assert default_model_slug([]) == "gpt-visible"
+    entries = build_catalog_payload([])["models"]
+    assert entries[0]["visibility"] == "hide"
+    assert not entries[0].get("isDefault")

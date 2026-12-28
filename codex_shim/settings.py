@@ -202,7 +202,7 @@ def chatgpt_passthrough_display_names(cache_path: Path | None = None) -> dict[st
     return {
         str(model["slug"]): str(model.get("display_name") or model["slug"])
         for model in load_chatgpt_passthrough_catalog_models(cache_path)
-        if model.get("slug")
+        if model.get("slug") and model.get("visibility") != "hide"
     }
 
 
@@ -474,8 +474,7 @@ def default_model_slug(models: list[ShimModel], include_chatgpt: bool | None = N
     if include_chatgpt is None:
         include_chatgpt = chatgpt_passthrough_available()
     if include_chatgpt:
-        cached = load_chatgpt_passthrough_catalog_models()
-        slugs = [slug for entry in cached if (slug := str(entry.get("slug") or "").strip())]
+        slugs = list(chatgpt_passthrough_display_names())
         if CHATGPT_MODEL_SLUG in slugs:
             return CHATGPT_MODEL_SLUG
         if slugs:

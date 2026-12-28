@@ -131,11 +131,13 @@ def _normalize_chatgpt_entries(raw_entries: list[dict]) -> list[dict]:
             **_minimal_chatgpt_passthrough_entry(slug, display_name),
             **raw,
         }
-        entry["visibility"] = "list"
+        # Hidden internal models must stay routable without appearing in the picker.
+        if entry.get("visibility") == "hide":
+            entry.pop("isDefault", None)
         entry.setdefault("available_in_plans", PLAN_TIERS)
         entry.setdefault("minimal_client_version", "0.0.1")
         entry.setdefault("supported_in_api", True)
-        if entry.get("slug") == CHATGPT_MODEL_SLUG:
+        if entry.get("slug") == CHATGPT_MODEL_SLUG and entry.get("visibility") != "hide":
             entry["isDefault"] = True
             entry["priority"] = max(int(entry.get("priority") or 0), 10000)
         entries.append(entry)
